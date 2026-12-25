@@ -18,7 +18,7 @@ WINE_URLS=(
   "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.20/wine-staging-11.20-macos-x64.tar.xz"
   "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.18/wine-staging-11.18-macos-x64.tar.xz"
 )
-OJD_DMG="https://gitlab.com/api/v4/projects/xte%2Fopenjoystickdriver%2FOpenJoystickDriver/packages/generic/release/0.8.0/OpenJoystickDriver-0.8.0-macOS.dmg"
+OJD_DMG="https://gitlab.com/api/v4/projects/xte%2Fopenjoystickdriver%2FOpenJoystickDriver/packages/generic/OpenJoystickDriver/0.8.0/OpenJoystickDriver-0.8.0-macOS.dmg"
 
 mkdir -p "$SUPPORT"
 exec > >(tee -a "$LOG") 2>&1
