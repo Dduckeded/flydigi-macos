@@ -64,6 +64,9 @@ final class InstallerModel: ObservableObject {
     @Published var installing = false
     @Published var finished = false
     @Published var failed = false
+    @Published var plannedActions: [PlannedAction] = []
+    @Published var planning = false
+    @Published var planReady = false
 
     let officialPage = URL(string: "https://space_station.flydigi.com/")!
     let ojdPage = URL(string: "https://openjoystickdriver.net/")!
@@ -118,76 +121,11 @@ final class InstallerModel: ObservableObject {
         case .options:
             return appDirectoryError == nil
         case .summary:
-            return !finished
+            return !finished && planReady
         }
     }
 
-    var plannedActions: [PlannedAction] {
-        let support = supportURL
-        let wineRoot = support.appending(path: "Wine")
-        let unix = wineRoot.appending(path: "lib/wine/x86_64-unix")
-        let station = URL(fileURLWithPath: appDirectory.trimmingCharacters(in: .whitespacesAndNewlines))
-            .appending(path: "飞智空间站.app")
-        let resources = Bundle.main.bundleURL.appending(path: "Contents/Resources")
-        let bundledWine = FileManager.default.fileExists(
-            atPath: resources.appending(path: "wine-slim.tar.xz").path
-        )
-        let bundledOJD = FileManager.default.fileExists(
-            atPath: resources.appending(path: "ojd.tar.xz").path
-        )
 
-        return [
-            PlannedAction(id: "rosetta", name: "Rosetta 2", status: rosettaPresent ? .update : .install),
-            PlannedAction(
-                id: "wine",
-                name: "Wine 运行环境",
-                status: FileManager.default.fileExists(atPath: wineRoot.appending(path: "bin/wine").path) ? .update : .install,
-                detail: bundledWine ? "(随安装包提供)" : ""
-            ),
-            PlannedAction(id: "engine", name: "飞智官方引擎", status: engineAlreadyInstalled ? .update : .install),
-            PlannedAction(
-                id: "audio",
-                name: "音频回环模块",
-                status: FileManager.default.fileExists(atPath: unix.appending(path: "winecoreaudio.so").path)
-                    && FileManager.default.fileExists(atPath: unix.appending(path: "coreaudio-original.so").path)
-                    ? .update : .install
-            ),
-            PlannedAction(
-                id: "bridge",
-                name: "手柄输入桥接",
-                status: FileManager.default.fileExists(atPath: support.appending(path: "xinput-bridge").path) ? .update : .install
-            ),
-            PlannedAction(
-                id: "ojd",
-                name: "OpenJoystickDriver",
-                status: installOJD
-                    ? (FileManager.default.fileExists(atPath: "/Applications/OpenJoystickDriver.app") ? .update : .install)
-                    : .skip,
-                detail: (installOJD && bundledOJD) ? "(随安装包提供)" : ""
-            ),
-            PlannedAction(
-                id: "station",
-                name: "飞智空间站",
-                status: FileManager.default.fileExists(atPath: station.path) ? .update : .install
-            ),
-            PlannedAction(id: "config", name: "配置写入", status: .install),
-        ]
-    }
-
-    private var rosettaPresent: Bool {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
-        task.arguments = ["-x86_64", "/usr/bin/true"]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        do {
-            try task.run()
-            task.waitUntilExit()
-            return task.terminationStatus == 0
-        } catch {
-            return false
-        }
-    }
 
     func accept(_ url: URL) {
         var isDirectory: ObjCBool = false
@@ -275,6 +213,108 @@ final class InstallerModel: ObservableObject {
         guard canContinue, let next = InstallerPage(rawValue: page.rawValue + 1) else { return }
         page = next
         failed = false
+        if next == .summary {
+            refreshPlan()
+        }
+    }
+
+    /// Detection runs off the main thread: `arch -x86_64` and the bottle scan
+    /// can take a while and would otherwise freeze the window during the
+    /// transition to the summary page.
+    func refreshPlan() {
+        guard !planning else { return }
+        planning = true
+        planReady = false
+        let snapshot = PlanInput(
+            support: supportURL,
+            appDirectory: appDirectory.trimmingCharacters(in: .whitespacesAndNewlines),
+            installOJD: installOJD,
+            engineInstalled: engineAlreadyInstalled,
+            bundledWine: FileManager.default.fileExists(
+                atPath: Bundle.main.bundleURL
+                    .appending(path: "Contents/Resources/wine-slim.tar.xz").path
+            ),
+            bundledOJD: FileManager.default.fileExists(
+                atPath: Bundle.main.bundleURL
+                    .appending(path: "Contents/Resources/ojd.tar.xz").path
+            )
+        )
+        DispatchQueue.global(qos: .userInitiated).async {
+            let actions = Self.computePlan(snapshot)
+            DispatchQueue.main.async {
+                self.plannedActions = actions
+                self.planning = false
+                self.planReady = true
+            }
+        }
+    }
+
+    private struct PlanInput {
+        let support: URL
+        let appDirectory: String
+        let installOJD: Bool
+        let engineInstalled: Bool
+        let bundledWine: Bool
+        let bundledOJD: Bool
+    }
+
+    private static func computePlan(_ input: PlanInput) -> [PlannedAction] {
+        let support = input.support
+        let wineRoot = support.appending(path: "Wine")
+        let unix = wineRoot.appending(path: "lib/wine/x86_64-unix")
+        let station = URL(fileURLWithPath: input.appDirectory).appending(path: "飞智空间站.app")
+        let fm = FileManager.default
+        return [
+            PlannedAction(id: "rosetta", name: "Rosetta 2", status: rosettaAvailable() ? .update : .install),
+            PlannedAction(
+                id: "wine",
+                name: "Wine 运行环境",
+                status: fm.fileExists(atPath: wineRoot.appending(path: "bin/wine").path) ? .update : .install,
+                detail: input.bundledWine ? "(随安装包提供)" : ""
+            ),
+            PlannedAction(id: "engine", name: "飞智官方引擎", status: input.engineInstalled ? .update : .install),
+            PlannedAction(
+                id: "audio",
+                name: "音频回环模块",
+                status: fm.fileExists(atPath: unix.appending(path: "winecoreaudio.so").path)
+                    && fm.fileExists(atPath: unix.appending(path: "coreaudio-original.so").path)
+                    ? .update : .install
+            ),
+            PlannedAction(
+                id: "bridge",
+                name: "手柄输入桥接",
+                status: fm.fileExists(atPath: support.appending(path: "xinput-bridge").path) ? .update : .install
+            ),
+            PlannedAction(
+                id: "ojd",
+                name: "OpenJoystickDriver",
+                status: input.installOJD
+                    ? (fm.fileExists(atPath: "/Applications/OpenJoystickDriver.app") ? .update : .install)
+                    : .skip,
+                detail: (input.installOJD && input.bundledOJD) ? "(随安装包提供)" : ""
+            ),
+            PlannedAction(
+                id: "station",
+                name: "飞智空间站",
+                status: fm.fileExists(atPath: station.path) ? .update : .install
+            ),
+            PlannedAction(id: "config", name: "配置写入", status: .install),
+        ]
+    }
+
+    private static func rosettaAvailable() -> Bool {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
+        task.arguments = ["-x86_64", "/usr/bin/true"]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        do {
+            try task.run()
+            task.waitUntilExit()
+            return task.terminationStatus == 0
+        } catch {
+            return false
+        }
     }
 
     func startInstall() {
@@ -542,17 +582,28 @@ struct InstallerView: View {
             Text("安装位置：\(model.appDirectory.trimmingCharacters(in: .whitespacesAndNewlines))")
             Text(model.installOJD ? "将同时安装 OpenJoystickDriver。" : "本次不安装 OpenJoystickDriver。")
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(model.plannedActions) { action in
-                    HStack {
-                        Text(action.detail.isEmpty ? action.name : "\(action.name) \(action.detail)")
-                        Spacer()
-                        Text(action.status.rawValue)
-                            .foregroundStyle(action.status == .skip ? .secondary : .primary)
+            if model.planReady {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(model.plannedActions) { action in
+                        HStack {
+                            Text(action.detail.isEmpty ? action.name : "\(action.name) \(action.detail)")
+                            Spacer()
+                            Text(action.status.rawValue)
+                                .foregroundStyle(action.status == .skip ? .secondary : .primary)
+                        }
                     }
                 }
+                .padding(.top, 4)
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在检查这台 Mac 上已安装的组件…")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
         }
     }
 
