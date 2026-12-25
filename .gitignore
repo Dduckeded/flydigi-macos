@@ -1,0 +1,39 @@
+# Third-party Wine runtime (about 1.3G). The installer downloads or unpacks
+# a macOS Wine build; this tree is not part of the source distribution.
+Wine/
+
+# Installer and app build outputs. Published as GitHub Release assets.
+dist/
+
+# Runtime and installer logs. These can contain local paths and session details.
+*.log
+loopback.log
+xinput-bridge.log
+
+# Finder alias created next to the development launch script.
+飞智音频震动.command的替身
+
+# Vendor binaries and locally compiled native/Wine modules.
+# The official Flydigi engine is not redistributable and must not be committed.
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Native helper built from xinput-bridge.m during development or packaging.
+xinput-bridge
+
+# Compiled outputs of the XInput probe in xinput-test.c.
+xinput-test
+xinput-test.exe
+xinput-test.o
+xinput-test.obj
+
+# macOS metadata, Python caches, Xcode user data, and generic build directories.
+.DS_Store
+__pycache__/
+*.xcuserdata
+build/
+
+# Temporary iconset directory produced while regenerating assets/AppIcon.icns.
+assets/AppIcon.iconset/
