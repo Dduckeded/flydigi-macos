@@ -2,8 +2,17 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+final class InstallerAppDelegate: NSObject, NSApplicationDelegate {
+    /// A one-window installer must not linger in the Dock after its window is
+    /// closed: there is no way to bring it back and it looks like a stray app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
 @main
 struct InstallerApp: App {
+    @NSApplicationDelegateAdaptor(InstallerAppDelegate.self) private var appDelegate
     @StateObject private var model = InstallerModel()
 
     var body: some Scene {
@@ -14,6 +23,11 @@ struct InstallerApp: App {
         }
         .defaultSize(width: 640, height: 480)
         .windowResizability(.contentSize)
+        .commands {
+            // The wizard is a single window; a "New Window" command would open
+            // a second, independent installer.
+            CommandGroup(replacing: .newItem) {}
+        }
     }
 }
 
