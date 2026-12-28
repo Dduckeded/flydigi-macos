@@ -35,11 +35,11 @@ downloads a third-party macOS Wine build from Gcenx/macOS_Wine_builds:
 
 https://github.com/Gcenx/macOS_Wine_builds
 
-The offline installer may ship a pruned copy of that third-party build inside
-the application bundle. Recipients of a binary installer that includes Wine
-must receive the corresponding Wine license and, where required by the LGPL,
-the means to obtain the corresponding source. See the Wine project and the
-Gcenx build pages for those materials.
+The v1.0.3 offline installer bundles a pruned copy of Wine Staging 11.20:
+
+- Binary release and macOS build patches: https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.20
+- Wine source and license: https://github.com/wine-mirror/wine/tree/wine-11.20
+- Wine Staging patches: https://github.com/wine-staging/wine-staging/tree/v11.20
 
 The patched `winecoreaudio.so` in this project is original code that loads the
 stock CoreAudio backend as `coreaudio-original.so`. The stock Wine module

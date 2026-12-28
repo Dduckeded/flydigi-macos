@@ -40,7 +40,7 @@ CC BY-NC 4.0. See `NOTICE.md` for third-party components.
 | 项目 | 要求 |
 | --- | --- |
 | 电脑 | Apple Silicon Mac |
-| 系统 | macOS 14 或更高版本 |
+| 系统 | macOS 14.2 或更高版本 |
 | 转译 | Rosetta 2（引擎与 Wine 为 x86_64） |
 | 手柄 | 已在 APEX 6 上测试（VID:PID `37d7:2502`） |
 | 官方引擎 | **必须由使用者自行下载**。`xHaptics Engine.exe` 不可捆绑、不可再分发 |
@@ -54,8 +54,8 @@ CC BY-NC 4.0. See `NOTICE.md` for third-party components.
 
 | 安装包 | 大约体积 | 是否需要网络 | 内置内容 |
 | --- | --- | --- | --- |
-| `飞智驱动安装.app` | 约 1.6M | 需要。安装时下载 Wine 与 OpenJoystickDriver | 安装向导、空间站、桥接程序、音频回环模块。Wine 下载后精简到约 469M |
-| `飞智驱动安装-离线版.app` | 约 106M | 安装 Wine 与 OpenJoystickDriver 时不需要下载 | 预精简的 Wine、OpenJoystickDriver，以及与在线包相同的本项目组件 |
+| `飞智驱动安装.app` | 约 1.6M | 需要。安装时下载 Wine 与 OpenJoystickDriver | 安装向导、空间站、桥接程序、音频回环模块 |
+| `飞智驱动安装-离线版.app` | 见 GitHub Release | 安装 Wine 与 OpenJoystickDriver 时不需要下载 | 预精简的 Wine（保留 32 位兼容组件）、OpenJoystickDriver，以及与在线包相同的本项目组件 |
 
 安装完成后，运行时文件位于 `~/Library/Application Support/FlydigiMac/`。配置文件为该目录下的 `config.json`。
 
@@ -131,7 +131,7 @@ zsh Installer/build-offline-installer.sh
 
 - `MacSpaceStation/build.sh` 将「飞智空间站」构建到 `/Applications/飞智空间站.app`。该脚本读取 `MacSpaceStation/AppIcon.icns`。
 - `Installer/build-installer.sh` 生成 `dist/飞智驱动安装.app`。
-- `Installer/build-offline-installer.sh` 生成 `dist/飞智驱动安装-离线版.app`。它需要本机已有可用的 Wine 树，或能够下载 Wine 与 OpenJoystickDriver。
+- `Installer/build-offline-installer.sh` 生成 `dist/飞智驱动安装-离线版.app`。它下载并校验固定版本的上游 Wine，不使用本机已安装的 Wine；构建前也可用 `FLYDIGI_WINE_ARCHIVE` 指定同一上游压缩包。OpenJoystickDriver 构建时另行获取。
 - 项目图标可由 `swift assets/make-icon.swift` 重新生成，输出为 `assets/AppIcon.icns`。
 
 开发阶段也可使用仓库根目录的 `飞智音频震动.command` 启动引擎。面向最终使用者的路径是安装程序与飞智空间站。
@@ -144,18 +144,9 @@ zsh Installer/build-offline-installer.sh
 
 安装官方引擎时，`Installer/install.zsh` 会单独执行 `wineboot -u` 以更新前缀。该步骤发生在安装阶段，与空间站里的引擎启动分开。
 
-### Wine 从 1.3G 精简到 469M
+### 精简 Wine 时保留 32 位兼容
 
-`Installer/prune-wine.sh` 删除 64 位引擎不会加载的部分，包括：
-
-- `share/wine/mono`（wine-mono）
-- `share/wine/gecko`（wine-gecko）
-- `lib/wine/i386-windows`（32 位 DLL）
-- `lib/gstreamer-1.0` 与 `lib/libgst*.dylib`（GStreamer）
-- 未使用的编解码与 SVG 库，例如 `libx265`、`libavcodec`、`libavformat`、`libavfilter`、`libaom`、`libSvtAv1Enc`、`librsvg`、`libOpenEXR`
-- `share/man`
-
-`share/wine/nls` 必须保留。删除后 wineserver 会以 `failed to load l_intl.nls` 退出。精简细节见 `Installer/README-slim.md`。
+`Installer/prune-wine.sh` 只移除可选的 Wine Mono、Gecko 和手册。飞智引擎是 64 位，但官方安装程序可以是 32 位，因此需要保留 `lib/wine/i386-windows`。区域设置 (`share/wine/nls`) 和音视频依赖也会保留。精简细节见 `Installer/README-slim.md`。
 
 ### 避免麦克风权限
 

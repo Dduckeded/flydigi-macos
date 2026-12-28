@@ -3,7 +3,7 @@ set -eu
 root="${0:A:h:h}"
 out="$root/dist/飞智驱动安装.app"
 payload="$out/Contents/Resources/payload"
-rm -rf "$root/dist"
+rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$payload"
 
 # Build the station into the payload, then copy it to Applications during install.
@@ -23,7 +23,7 @@ cp "$root/MacSpaceStation/AppIcon.icns" "$payload/飞智空间站.app/Contents/R
 cp "$stage/MacSpaceStation" "$payload/飞智空间站.app/Contents/MacOS/MacSpaceStation"
 codesign -s - -f "$payload/飞智空间站.app"
 
-clang -arch arm64 -fobjc-arc -O2 -Wall -framework Foundation -framework IOKit -framework IOUSBHost \
+clang -arch arm64 -mmacosx-version-min=14.2 -fobjc-arc -O2 -Wall -framework Foundation -framework IOKit -framework IOUSBHost \
   "$root/xinput-bridge.m" -o "$payload/xinput-bridge"
 x86_64-w64-mingw32-gcc -shared -O2 -Wall "$root/xinput1_4.c" "$root/xinput1_4.def" -o "$payload/xinput1_4.dll"
 clang -arch x86_64 -mmacosx-version-min=14.2 -dynamiclib -O2 -Wall -fobjc-arc \
@@ -54,11 +54,11 @@ cat > "$out/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.2</string>
+  <string>1.0.3</string>
   <key>CFBundleVersion</key>
-  <string>3</string>
+  <string>4</string>
   <key>LSMinimumSystemVersion</key>
-  <string>14.0</string>
+  <string>14.2</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

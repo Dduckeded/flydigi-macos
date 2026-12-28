@@ -66,9 +66,17 @@ find_existing_wine() {
     "/Applications/Wine Staging.app/Contents/Resources/wine" \
     "/Applications/Wine Devel.app/Contents/Resources/wine" \
     "/Applications/Wine Stable.app/Contents/Resources/wine"; do
-    [[ -x "$candidate/bin/wine" && -f "$candidate/lib/wine/x86_64-unix/winecoreaudio.so" ]] && { print -r -- "$candidate"; return 0; }
+    if check_wine "$candidate" >/dev/null 2>&1; then
+      print -r -- "$candidate"
+      return 0
+    fi
   done
   return 1
+}
+
+check_wine() {
+  [[ -x "$1/bin/wine" && -x "$1/bin/wineserver" ]] || return 1
+  /bin/zsh "$PAYLOAD/prune-wine.sh" "$1" --check
 }
 
 install_rosetta() {
@@ -85,6 +93,7 @@ prepare_wine() {
   local source="$1"
   local skip_prune="${2:-0}"
   local dest="$SUPPORT/Wine"
+  check_wine "$source" || fail "Wine 运行环境不完整"
   if [[ "$source" != "$dest" ]]; then
     say "正在准备 Wine 运行环境"
     rm -rf "$dest"
@@ -118,6 +127,7 @@ prepare_wine() {
       fi
     fi
   fi
+  check_wine "$dest" || fail "复制后 Wine 运行环境不完整"
 }
 
 download_wine() {
@@ -125,28 +135,28 @@ download_wine() {
   need_cmd curl
   tmp=$(mktemp -d "$SUPPORT/wine-download.XXXXXX")
   for url in $WINE_URLS; do
-    say "正在下载 Wine：$url"
+    say "正在下载 Wine：$url" >&2
     archive="$tmp/wine.tar.xz"
     if curl -fL --retry 3 -o "$archive" "$url"; then
       tar -xJf "$archive" -C "$tmp"
       app=$(print -l "$tmp"/Wine*.app(N/) | head -n 1)
-      if [[ -n "$app" && -x "$app/Contents/Resources/wine/bin/wine" ]]; then
+      if [[ -n "$app" ]] && check_wine "$app/Contents/Resources/wine" >&2; then
         print -r -- "$app/Contents/Resources/wine"
         return 0
       fi
-      if [[ -x "$tmp/wine/bin/wine" ]]; then
+      if check_wine "$tmp/wine" >&2; then
         print -r -- "$tmp/wine"
         return 0
       fi
     fi
   done
-  fail "无法下载 Wine"
+  fail "无法下载完整的 Wine" >&2
 }
 
 unpack_bundled_wine() {
   local archive="$1"
   local dest="$SUPPORT/Wine"
-  local tmp root nested
+  local tmp root nested backup
   tmp=$(mktemp -d "$SUPPORT/wine-bundled.XXXXXX") || return 1
   if ! tar -xJf "$archive" -C "$tmp"; then
     rm -rf "$tmp"
@@ -157,17 +167,26 @@ unpack_bundled_wine() {
     nested=$(print -l "$tmp"/Wine*.app/Contents/Resources/wine(N/) "$tmp"/wine(N/) | head -n 1)
     [[ -n "$nested" ]] && root="$nested"
   fi
-  if [[ ! -x "$root/bin/wine" || ! -f "$root/lib/wine/x86_64-unix/winecoreaudio.so" ]]; then
+  if ! check_wine "$root"; then
     rm -rf "$tmp"
     return 1
   fi
-  rm -rf "$dest"
-  mkdir -p "$dest"
-  if ! cp -cR "$root/." "$dest/"; then
-    rm -rf "$tmp" "$dest"
+  # Stage and validate before replacing the previous runtime. The prefix is
+  # separate and stays in place during an upgrade.
+  backup=$(mktemp -d "$SUPPORT/wine-backup.XXXXXX") || { rm -rf "$tmp"; return 1; }
+  if [[ -e "$dest" || -L "$dest" ]] && ! mv "$dest" "$backup/Wine"; then
+    rm -rf "$tmp" "$backup"
     return 1
   fi
-  rm -rf "$tmp"
+  if ! mv "$root" "$dest"; then
+    if [[ -e "$backup/Wine" || -L "$backup/Wine" ]]; then
+      mv "$backup/Wine" "$dest" || { say "原 Wine 环境保存在：$backup/Wine"; return 1; }
+    fi
+    rm -rf "$tmp" "$backup"
+    return 1
+  fi
+  [[ "$root" == "$tmp" ]] || rm -rf "$tmp"
+  rm -rf "$backup"
   return 0
 }
 
@@ -180,9 +199,14 @@ install_engine() {
   export WINEPREFIX="$prefix"
   export PATH="$wine_root/bin:$PATH"
   export DYLD_FALLBACK_LIBRARY_PATH="$wine_root/lib"
-  export WINEDEBUG=-all
-  "$wine_root/bin/wine" wineboot -u >/dev/null
-  "$wine_root/bin/wine" "$setup" /S || "$wine_root/bin/wine" "$setup" /SILENT || true
+  export WINEDEBUG="${WINEDEBUG:-fixme-all}"
+  # Prefix creation needs neither the optional Mono/Gecko add-ons nor desktop shortcuts.
+  # Scope these overrides to wineboot so the vendor installer retains normal DLL loading.
+  WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe=d" \
+    "$wine_root/bin/wine" wineboot -u >/dev/null || fail "Wine 初始化失败"
+  # Inno Setup uses /VERYSILENT. The NSIS /S switch can leave a wizard open.
+  "$wine_root/bin/wine" "$setup" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- \
+    || fail "飞智官方引擎安装程序运行失败"
   local waited=0
   while [[ ! -f "$exe" && $waited -lt 180 ]]; do
     sleep 2
@@ -261,22 +285,22 @@ say "开始安装飞智驱动"
 [[ "$(uname -s)" == Darwin ]] || fail "只能在 macOS 上安装"
 [[ -d "$APP_DIR" ]] || fail "安装位置不存在或不是文件夹：$APP_DIR"
 [[ -w "$APP_DIR" ]] || fail "安装位置不可写：$APP_DIR"
+for component in prune-wine.sh winecoreaudio.so xinput-bridge xinput1_4.dll; do
+  [[ -s "$PAYLOAD/$component" ]] || fail "安装包缺少 $component，请检查下载是否完整或查看安全软件的隔离记录"
+done
 ask "安装程序会检查并补齐 Rosetta、Wine、飞智引擎和 OpenJoystickDriver。已经装过的部分会直接复用。"
 
 install_rosetta
 
-wine_source=$(find_existing_wine || true)
+wine_source=""
 bundled_wine_used=0
-if [[ -z "${wine_source:-}" ]]; then
-  if [[ -n "$BUNDLED_WINE" && -f "$BUNDLED_WINE" ]]; then
-    say "正在从安装包解开 Wine"
-    if unpack_bundled_wine "$BUNDLED_WINE"; then
-      wine_source="$SUPPORT/Wine"
-      bundled_wine_used=1
-    else
-      say "安装包内的 Wine 无法解开，改为下载"
-    fi
-  fi
+if [[ -n "$BUNDLED_WINE" ]]; then
+  say "正在从安装包解开 Wine"
+  unpack_bundled_wine "$BUNDLED_WINE" || fail "内置 Wine 无法解开或不完整，请检查下载是否完整或查看安全软件的隔离记录"
+  wine_source="$SUPPORT/Wine"
+  bundled_wine_used=1
+else
+  wine_source=$(find_existing_wine || true)
 fi
 if [[ -z "${wine_source:-}" ]]; then
   wine_source=$(download_wine)

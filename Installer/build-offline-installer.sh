@@ -1,13 +1,12 @@
 #!/bin/zsh
 set -eu
-setopt nullglob
+setopt nullglob pipefail
 
 root="${0:A:h:h}"
 small_app="$root/dist/飞智驱动安装.app"
 out="$root/dist/飞智驱动安装-离线版.app"
 payload="$out/Contents/Resources/payload"
 resources="$out/Contents/Resources"
-live_wine="$HOME/Library/Application Support/FlydigiMac/Wine"
 ojd_app="/Applications/OpenJoystickDriver.app"
 # URL recorded in Installer/install.zsh. GitLab currently serves 0.8.0 under the
 # package name OpenJoystickDriver, so the working package URL is tried next.
@@ -16,10 +15,8 @@ OJD_DMG_PACKAGE="https://gitlab.com/api/v4/projects/xte%2Fopenjoystickdriver%2FO
 if [[ -z "$OJD_DMG" ]]; then
   OJD_DMG="https://gitlab.com/api/v4/projects/xte%2Fopenjoystickdriver%2FOpenJoystickDriver/packages/generic/release/0.8.0/OpenJoystickDriver-0.8.0-macOS.dmg"
 fi
-WINE_URLS=(
-  "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.20/wine-staging-11.20-macos-x64.tar.xz"
-  "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.18/wine-staging-11.18-macos-x64.tar.xz"
-)
+WINE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.20/wine-staging-11.20-macos-x64.tar.xz"
+WINE_SHA256="4df858c5e72920deaf123cbc29fa2b9e64c23bcf2dea59e0a7047b879b9cd952"
 
 stage=""
 station_stage=""
@@ -46,35 +43,31 @@ license_stage="$stage/licenses"
 mkdir -p "$wine_stage" "$ojd_stage" "$license_stage"
 
 obtain_wine() {
-  if [[ -x "$live_wine/bin/wine" && -f "$live_wine/lib/wine/x86_64-unix/winecoreaudio.so" ]]; then
-    print -r -- "Copying live Wine tree with APFS clones"
-    cp -cR "$live_wine/." "$wine_stage/"
-    return 0
+  local archive app extracted
+  archive="${FLYDIGI_WINE_ARCHIVE:-$stage/wine-download.tar.xz}"
+  if [[ -z "${FLYDIGI_WINE_ARCHIVE:-}" ]]; then
+    print -r -- "Downloading Wine: $WINE_URL"
+    curl -fL --retry 3 -o "$archive" "$WINE_URL"
   fi
-
-  print -r -- "Live Wine is absent; downloading a Wine release"
-  local url archive app extracted
-  for url in $WINE_URLS; do
-    print -r -- "Downloading Wine: $url"
-    archive="$stage/wine-download.tar.xz"
-    if curl -fL --retry 3 -o "$archive" "$url"; then
-      mkdir -p "$stage/wine-download"
-      tar -xJf "$archive" -C "$stage/wine-download"
-      app=$(print -l "$stage/wine-download"/Wine*.app(N/) | head -n 1)
-      extracted=""
-      if [[ -n "$app" && -x "$app/Contents/Resources/wine/bin/wine" ]]; then
-        extracted="$app/Contents/Resources/wine"
-      elif [[ -x "$stage/wine-download/wine/bin/wine" ]]; then
-        extracted="$stage/wine-download/wine"
-      fi
-      if [[ -n "$extracted" ]]; then
-        cp -cR "$extracted/." "$wine_stage/"
-        return 0
-      fi
-    fi
-  done
-  print -u2 -- "Unable to obtain a Wine tree"
-  exit 1
+  print -r -- "$WINE_SHA256  $archive" | shasum -a 256 -c -
+  mkdir "$stage/wine-download"
+  tar -xJf "$archive" -C "$stage/wine-download"
+  app=$(print -l "$stage/wine-download"/Wine*.app(N/) | head -n 1)
+  extracted="$stage/wine-download/wine"
+  if [[ -n "$app" && -x "$app/Contents/Resources/wine/bin/wine" ]]; then
+    extracted="$app/Contents/Resources/wine"
+  fi
+  [[ -x "$extracted/bin/wine" ]] || { print -u2 -- "Unexpected upstream Wine layout"; exit 1; }
+  # Record the upstream inventory independently of the files that survived extraction.
+  tar -tJf "$archive" | awk -v prefix="${extracted#"$stage/wine-download/"}"/ '
+    { sub(/^\.\//, "") }
+    index($0, prefix) == 1 {
+      rel = substr($0, length(prefix) + 1)
+      if (rel != "" && rel !~ /^(share\/wine\/(mono|gecko)|share\/man)(\/|$)/) print rel
+    }
+  ' | LC_ALL=C sort -u > "$stage/wine-expected.txt"
+  [[ -s "$stage/wine-expected.txt" ]] || { print -u2 -- "Wine inventory is empty"; exit 1; }
+  cp -cR "$extracted/." "$wine_stage/"
 }
 
 ojd_version_of() {
@@ -229,7 +222,7 @@ if [[ ! -f "$unix/coreaudio-original.so" ]]; then
 fi
 
 print -r -- "Pruning staged Wine at $wine_stage"
-"$root/Installer/prune-wine.sh" "$wine_stage"
+/bin/zsh "$root/Installer/prune-wine.sh" "$wine_stage"
 
 [[ -f "$unix/winecoreaudio.so" ]] || { print -u2 -- "winecoreaudio.so missing after prune"; exit 1; }
 [[ -f "$unix/coreaudio-original.so" ]] || { print -u2 -- "coreaudio-original.so missing after prune"; exit 1; }
@@ -240,6 +233,14 @@ print -r -- "coreaudio-original.so: $(ls -l "$unix/coreaudio-original.so")"
 
 print -r -- "Compressing slim Wine"
 tar -cJf "$stage/wine-slim.tar.xz" -C "$wine_stage" .
+tar -tJf "$stage/wine-slim.tar.xz" | awk 'sub(/^\.\//, "") && length($0)' \
+  | LC_ALL=C sort -u > "$stage/wine-packaged.txt"
+LC_ALL=C comm -23 "$stage/wine-expected.txt" "$stage/wine-packaged.txt" > "$stage/wine-missing.txt"
+if [[ -s "$stage/wine-missing.txt" ]]; then
+  print -u2 -- "Slim Wine is missing upstream files:"
+  cat "$stage/wine-missing.txt" >&2
+  exit 1
+fi
 print -r -- "wine-slim.tar.xz: $(du -sh "$stage/wine-slim.tar.xz" | awk '{print $1}')"
 
 obtain_ojd
@@ -266,7 +267,7 @@ cp "$root/MacSpaceStation/AppIcon.icns" "$payload/飞智空间站.app/Contents/R
 cp "$station_stage/MacSpaceStation" "$payload/飞智空间站.app/Contents/MacOS/MacSpaceStation"
 codesign -s - -f "$payload/飞智空间站.app"
 
-clang -arch arm64 -fobjc-arc -O2 -Wall -framework Foundation -framework IOKit -framework IOUSBHost \
+clang -arch arm64 -mmacosx-version-min=14.2 -fobjc-arc -O2 -Wall -framework Foundation -framework IOKit -framework IOUSBHost \
   "$root/xinput-bridge.m" -o "$payload/xinput-bridge"
 x86_64-w64-mingw32-gcc -shared -O2 -Wall "$root/xinput1_4.c" "$root/xinput1_4.def" -o "$payload/xinput1_4.dll"
 clang -arch x86_64 -mmacosx-version-min=14.2 -dynamiclib -O2 -Wall -fobjc-arc \
@@ -280,6 +281,9 @@ cp "$root/Installer/install.zsh" "$resources/install.zsh"
 chmod +x "$resources/install.zsh"
 cp "$stage/wine-slim.tar.xz" "$resources/wine-slim.tar.xz"
 cp "$stage/ojd.tar.xz" "$resources/ojd.tar.xz"
+cp "$root/NOTICE.md" "$resources/THIRD_PARTY_NOTICES.md"
+curl -fsSL --retry 3 -o "$resources/Wine-COPYING.LIB" \
+  https://raw.githubusercontent.com/wine-mirror/wine/wine-11.20/COPYING.LIB
 
 # License and attribution live in the installer bundle, not inside the tar.
 copy_ojd_licenses
@@ -313,11 +317,11 @@ cat > "$out/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.2</string>
+  <string>1.0.3</string>
   <key>CFBundleVersion</key>
-  <string>3</string>
+  <string>4</string>
   <key>LSMinimumSystemVersion</key>
-  <string>14.0</string>
+  <string>14.2</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

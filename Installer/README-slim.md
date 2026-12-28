@@ -1,18 +1,9 @@
 # Slim Wine prune
 
-`Installer/prune-wine.sh` removes Wine pieces that the 64-bit `xHaptics Engine.exe` does not load. Each path below was deleted from a copy of the installed tree and then re-checked: the engine still answered `HTTP 200` on `/api/engine/version`, and the CoreAudio loopback path still logged `capture create=00000000` / `capture start=00000000`.
+`Installer/prune-wine.sh` removes the optional bundled Wine Mono and Gecko runtimes and man pages. It retains Wine's Windows DLLs and native runtime libraries, including GStreamer.
 
-## Removed
+The official Flydigi installer can be 32-bit even though the engine is 64-bit. `lib/wine/i386-windows` is needed to populate `syswow64` in a new prefix; without it, setup can fail to load `ntdll.dll` (`c0000135`). `share/wine/nls` is also required for Wine initialization.
 
-- `share/wine/mono` — engine never loads `mscoree` or any .NET runtime.
-- `share/wine/gecko` — engine never loads `mshtml` / `ieframe`.
-- `lib/wine/i386-windows` — engine is PE32+ x86-64 and loads no 32-bit modules.
-- `lib/gstreamer-1.0` and `lib/libgst*.dylib` — no GStreamer plugin is loaded.
-- `lib/libx265.215.dylib`, `libavcodec.61.dylib`, `libavformat.61.dylib`, `libavfilter.10.dylib`, `libaom.3.dylib`, `libSvtAv1Enc.2.dylib`, `librsvg-2.2.dylib`, `libOpenEXR-3_2.31.dylib` — unused codec / SVG libraries.
-- `share/man` — man pages only.
+The offline builder starts from the pinned [Wine Staging 11.20 macOS release](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.20), not from an existing Wine installation. Set `FLYDIGI_WINE_ARCHIVE` to reuse a local copy of that exact archive; the builder verifies its SHA-256 either way.
 
-## Kept
-
-- `share/wine/nls` — required. Without it `wineserver` exits with `failed to load l_intl.nls`.
-- `lib/wine/x86_64-unix/winecoreaudio.so` and `coreaudio-original.so` — custom CoreAudio Process Tap loopback.
-- The rest of `lib/wine/x86_64-windows` and `lib/wine/x86_64-unix`. Individual unused DLLs were left in place: this prefix already contains copies under `drive_c/windows/system32`, so deleting them from the Wine root would not prove a fresh prefix still boots.
+For release validation, initialize a new `WINEPREFIX` with the packaged Wine and run both `system32\cmd.exe` and `syswow64\cmd.exe`. An existing prefix may already have the DLLs and hide an incomplete archive.
